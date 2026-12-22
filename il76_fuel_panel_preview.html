@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
-<title>Щиток Топливо + СПУТ4-1 + Заправка — Ил-76 (v2.15)</title>
+<title>Щиток Топливо + СПУТ4-1 + Заправка — Ил-76 (v2.18)</title>
 <style>
   * {
     box-sizing: border-box;
@@ -268,7 +268,7 @@
 <div class="app-wrap">
   <div class="panel-window">
     <div class="title-bar">
-      <span>Щиток Топливо + СПУТ4-1 — Ил-76 (2D Панель v2.15)</span>
+      <span>Щиток Топливо + СПУТ4-1 — Ил-76 (2D Панель v2.18)</span>
       <span class="title-badge" id="hdrStatus">27В: ВКЛ | 115В Л/П: ВКЛ/ВКЛ | fuel.lua 1:1</span>
     </div>
     <div class="panel-scroll">
@@ -373,7 +373,7 @@
       <button type="button" class="sim-btn active" id="btnSpeed1">×1</button>
       <button type="button" class="sim-btn" id="btnSpeed15">×15</button>
       <button type="button" class="sim-btn" id="btnSpeed60">×60</button>
-      <button type="button" class="sim-btn" id="btnDrain">+300 кг дрен.</button>
+      <button type="button" class="sim-btn" id="btnDrain">+90 кг дрен.</button>
       <button type="button" class="sim-btn" id="btnReset">Сброс (56 т)</button>
       <button type="button" class="sim-btn" id="btnRleGuide">? Пам'ятка РЛЭ</button>
     </div>
@@ -403,6 +403,7 @@
   const MAX_MAIN = [3136.0, 5805.3, 5805.3, 3136.0];
   const MAX_ADD  = [4536.3, 5426.0, 5426.0, 4536.3];
   const MAX_RES  = [12310.7, 9685.1, 9685.1, 12310.7];
+  const MAX_DRAIN = 90.0;
 
   const sim = {
     has_dc: true,
@@ -1021,8 +1022,8 @@
           sim.sw_res1[i] = 0; sim.sw_res2[i] = 0; sim.sw_add1[i] = 0; sim.sw_add2[i] = 0; sim.sw_main[i] = 0;
         }
       }
-      sim.sw_drain_1 = sim.drain_1 > 10.0 ? 1 : 0;
-      sim.sw_drain_4 = sim.drain_4 > 10.0 ? 1 : 0;
+      sim.sw_drain_1 = (sim.drain_1 > 10.0 && (MAX_RES[0] - sim.res[0]) > 1.0) ? 1 : 0;
+      sim.sw_drain_4 = (sim.drain_4 > 10.0 && (MAX_RES[3] - sim.res[3]) > 1.0) ? 1 : 0;
 
       if (!sim.in_flight) {
         sim.fe_bal_12 = 0; sim.fe_bal_34 = 0; sim.fe_bal_lr = 0;
@@ -1097,9 +1098,11 @@
       // (Насоси підкачки та розподіл витрати по магістралі кільцювання обчислені нижче за РЛЭ)
 
       let space_feed = MAX_FEED[i] - sim.feed[i];
-      if (sim.main[i] > 0 && space_feed > 0) {
-        const tr = Math.min(100.0 * dt, sim.main[i], space_feed);
-        sim.main[i] -= tr; sim.feed[i] += tr; space_feed -= tr;
+      const gravRef = Math.min(1500.0, MAX_MAIN[i] * 0.35);
+      const gravTarget = MAX_FEED[i] * Math.min(1.0, sim.main[i] / gravRef);
+      if (sim.main[i] > 0 && sim.feed[i] < gravTarget) {
+        const tr = Math.min(15.0 * dt, sim.main[i], gravTarget - sim.feed[i]);
+        sim.main[i] -= tr; sim.feed[i] += tr; space_feed = MAX_FEED[i] - sim.feed[i];
       }
 
       const pm = has_ac && (sim.sw_main[i] > 0 || auto_main > 0) && sim.main[i] > 0;
@@ -1144,11 +1147,11 @@
     sim.lamps["warn_reserve"] = needs_reserve && sim.has_dc;
     sim.lamps["warn_2500"] = (total_feed_fuel <= 2000.0) && sim.has_dc;
 
-    const pd1 = sim.ac_l && (sim.sw_drain_1 > 0 || sim.drain_1 > 0) && sim.drain_1 > 0;
+    const pd1 = sim.ac_l && (sim.sw_drain_1 > 0 || (sim.drain_1 > 0 && (MAX_RES[0] - sim.res[0]) > 1.0)) && sim.drain_1 > 0;
     sim.lamps["drain_1"] = pd1 && sim.has_dc;
     if (pd1) { const tr = Math.min(PUMP_RATE * dt, sim.drain_1, MAX_RES[0] - sim.res[0]); sim.drain_1 -= tr; sim.res[0] += tr; }
 
-    const pd4 = sim.ac_r && (sim.sw_drain_4 > 0 || sim.drain_4 > 0) && sim.drain_4 > 0;
+    const pd4 = sim.ac_r && (sim.sw_drain_4 > 0 || (sim.drain_4 > 0 && (MAX_RES[3] - sim.res[3]) > 1.0)) && sim.drain_4 > 0;
     sim.lamps["drain_4"] = pd4 && sim.has_dc;
     if (pd4) { const tr = Math.min(PUMP_RATE * dt, sim.drain_4, MAX_RES[3] - sim.res[3]); sim.drain_4 -= tr; sim.res[3] += tr; }
 
@@ -1485,8 +1488,8 @@
     for (let i = 0; i < 4; i++) {
       const engTot = Math.round(sim.feed[i] + sim.main[i] + sim.add[i] + sim.res[i]);
       const engFlow = (sim.sw_fire[i] === 0 && sim.feed[i] > 0) ? Math.round(sim.flow_kgh_total / 4) : 0;
-      const drainStr = i === 0 ? `<div class="tank-row"><span>Дрен. лев:</span><span>${Math.round(sim.drain_1)} кг</span></div>` :
-                       i === 3 ? `<div class="tank-row"><span>Дрен. прав:</span><span>${Math.round(sim.drain_4)} кг</span></div>` : "";
+      const drainStr = i === 0 ? `<div class="tank-row"><span>Дрен. лев:</span><span>${Math.round(sim.drain_1)} / ${Math.round(MAX_DRAIN)} кг</span></div>` :
+                       i === 3 ? `<div class="tank-row"><span>Дрен. прав:</span><span>${Math.round(sim.drain_4)} / ${Math.round(MAX_DRAIN)} кг</span></div>` : "";
       html += `<div class="tank-card">
         <h4><span>Двиг. ${i + 1} (Gт: ${engFlow})</span><span>${engTot} кг</span></h4>
         <div class="tank-row"><span>Расходный:</span><span>${Math.round(sim.feed[i])} / ${Math.round(MAX_FEED[i])} кг</span></div>
@@ -1547,7 +1550,7 @@
     document.getElementById("btnSpeed15").addEventListener("click", () => setSpeed(15, "btnSpeed15"));
     document.getElementById("btnSpeed60").addEventListener("click", () => setSpeed(60, "btnSpeed60"));
 
-    document.getElementById("btnDrain").addEventListener("click", () => { sim.drain_1 = 300; sim.drain_4 = 300; renderUI(); });
+    document.getElementById("btnDrain").addEventListener("click", () => { sim.drain_1 = MAX_DRAIN; sim.drain_4 = MAX_DRAIN; renderUI(); });
     document.getElementById("btnReset").addEventListener("click", () => {
       fillEvenly(56000);
       sim.drain_1 = 0; sim.drain_4 = 0; sim.truck_remaining = 0;
